@@ -1,5 +1,5 @@
 [project]
-name = "wechat-mcp"
+name = "iflow-mcp_darknoah-wechat-mcp"
 version = "0.1.11"
 description = "微信mcp服务,实现消息收发"
 readme = "README.md"

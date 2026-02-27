@@ -8,21 +8,26 @@ import httpx
 import mcp.types as types
 from mcp.server.lowlevel import Server
 from mcp.server.fastmcp import FastMCP
-from pywxdump import *
-import requests
-import wxauto
-from pywxdump.api.local_server import (
-    get_wxinfo,
-    init_last,
-    init_key,
-    get_real_time_msg,
-    InitKeyRequest,
-)
 
+# 尝试导入依赖，如果失败则设置为None
+try:
+    from pywxdump import *
+    import wxauto
+    from pywxdump.api.local_server import (
+        get_wxinfo,
+        init_last,
+        init_key,
+        get_real_time_msg,
+        InitKeyRequest,
+    )
+    from pywxdump.api.utils import error9999, ls_loger, random_str, gc
+    from pywxdump.db import DBHandler
+    from pywxdump.db.utils import download_file, dat2img, timestamp2str
+    WECHAT_AVAILABLE = True
+except ImportError:
+    WECHAT_AVAILABLE = False
+    print("Warning: wxauto or pywxdump not available. Running in test mode.")
 
-from pywxdump.api.utils import error9999, ls_loger, random_str, gc
-from pywxdump.db import DBHandler
-from pywxdump.db.utils import download_file, dat2img, timestamp2str
 import logging
 import socket
 
@@ -33,6 +38,8 @@ logging.basicConfig(
 
 
 def init():
+    if not WECHAT_AVAILABLE:
+        return
     merge_path = ""
     wx_path = ""
     work_path = os.path.join(
@@ -85,41 +92,48 @@ def init():
 )
 @click.option("--wxid", default=None, help="wxid")
 def main(port: int, transport: str, wxid: str) -> int:
-    init()
-    wxinfos = get_wxinfo()["body"]
-    if wxid is not None:
-        wx_info = next((x for x in wxinfos if x["wxid"] == wxid), None)
+    if not WECHAT_AVAILABLE:
+        print("Running in test mode - WeChat dependencies not available")
     else:
-        wx_info = wxinfos[0]
-        wxid = wx_info["wxid"]
-    init_info = init_last(wx_info["wxid"])["body"]
-    # wxid = init_info["wxid"]
-    key = wx_info["key"]
-    wx_dir = wx_info["wx_dir"]
-    is_init = init_info["is_init"]
-    if is_init == False:
-        response = init_key(InitKeyRequest(wx_path=wx_dir, my_wxid=wxid, key=key))
+        init()
+        wxinfos = get_wxinfo()["body"]
+        if wxid is not None:
+            wx_info = next((x for x in wxinfos if x["wxid"] == wxid), None)
+        else:
+            wx_info = wxinfos[0]
+            wxid = wx_info["wxid"]
+        init_info = init_last(wx_info["wxid"])["body"]
+        # wxid = init_info["wxid"]
+        key = wx_info["key"]
+        wx_dir = wx_info["wx_dir"]
+        is_init = init_info["is_init"]
+        if is_init == False:
+            response = init_key(InitKeyRequest(wx_path=wx_dir, my_wxid=wxid, key=key))
+            is_success = response["msg"] == "success"
+            is_init = is_success
+            if is_success:
+                print("初始化成功...")
+            pass
+        assert is_init == True
+        response = get_real_time_msg()
         is_success = response["msg"] == "success"
-        is_init = is_success
-        if is_success:
-            print("初始化成功...")
-        pass
-    assert is_init == True
-    response = get_real_time_msg()
-    is_success = response["msg"] == "success"
-    merge_path = response["body"]
-    assert is_success == True
-    print("同步消息成功...")
-    db_config = {"key": wxid, "type": "sqlite", "path": merge_path}
-    wx = wxauto.WeChat()
-    end_createtime = int(time.time())
-    db = DBHandler(db_config, wxid)
+        merge_path = response["body"]
+        assert is_success == True
+        print("同步消息成功...")
+        db_config = {"key": wxid, "type": "sqlite", "path": merge_path}
+        wx = wxauto.WeChat()
+        end_createtime = int(time.time())
+        db = DBHandler(db_config, wxid)
+
     app = Server("mcp-wechat-bot")
 
     @app.call_tool()
     async def fetch_tool(
         name: str, arguments: dict
     ) -> list[types.TextContent | types.ImageContent | types.EmbeddedResource]:
+        if not WECHAT_AVAILABLE:
+            return [types.TextContent(type="text", text="WeChat dependencies not available in test mode")]
+
         if name == "sql_wechat_message":
             if "sql" not in arguments:
                 raise ValueError("Missing required argument 'sql'")
